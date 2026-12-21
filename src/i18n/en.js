@@ -6,6 +6,7 @@ export default {
   'app.profile': 'Profile: {name}',
   'app.namespace': 'Namespace: {name}',
   'app.count': '{count} running',
+  'app.waitingForNetwork': 'Waiting for the network…',
   'app.small': 'Please resize your terminal to at least 80 columns × 24 rows.\nCurrent size: {width} × {height}.\n\nPress q to quit.',
   'tab.favorites': '2  Favorites',
   'tab.forwards': '3  Port Forwards',

@@ -92,7 +92,7 @@ export class KuberikonApp extends ManagementDialogs {
       borderColor: color.line, flexDirection: 'row', alignItems: 'center', paddingX: 1 });
     this.directoryMessage = this.text(this.directoryBanner, t('profile.directoryBanner'), { flexGrow: 1, wrapMode: 'word', fg: color.muted });
     this.directoryButton = this.action(this.directoryBanner, t('settings.setFolder'), () => this.editProfilesDirectory());
-    this.filterRow = this.box(this.root, { height: 2, flexShrink: 0, paddingX: 1, flexDirection: 'row', alignItems: 'center', gap: 1 });
+    this.filterRow = this.box(this.root, { height: 1, flexShrink: 0, paddingX: 1, flexDirection: 'row', alignItems: 'center', gap: 1 });
     this.resourceButtons = clusterTabs.map(tab => this.action(this.filterRow, t(`view.${tab}`), () => this.switchTab(tab), { shortcut: tab[0], showShortcut: true }));
     this.resourceButtons.forEach(button => { button.visible = false; });
     this.filter = this.input({ width: 'auto', flexGrow: 1, flexShrink: 1, minWidth: 1, value: '', placeholder: t('list.filter'), maxLength: 160 });
@@ -317,6 +317,7 @@ export class KuberikonApp extends ManagementDialogs {
   updateHeader() {
     if (this.closing) return;
     const shownProfile = this.logs?.profile ?? this.profile;
+    this.forwards.watchProfile(shownProfile);
     const allProfiles = !this.logs && this.tab === 'forwards';
     const active = this.forwards.records.filter(record => record.status === 'running' && (allProfiles || record.profileId === shownProfile?.id)).length;
     const scope = allProfiles ? t('app.allProfiles') : t('app.profile', { name: oneLine(shownProfile?.name ?? t('app.noProfile')) });
@@ -324,10 +325,11 @@ export class KuberikonApp extends ManagementDialogs {
     const namespaceLabel = this.logs || clusterTabs.includes(this.tab) ? `   ${t('app.namespace', { name: oneLine(namespace) })}` : '';
     this.profileText.content = `${scope}${namespaceLabel}   ${t('app.count', { count: active })}`;
     const readOnly = this.store.readOnly || this.store.damaged;
-    const feedback = this.cluster.feedback();
+    const offline = Boolean(this.forwards.profileConnection?.offline);
+    const feedback = offline ? { tone: 'error', message: t('app.waitingForNetwork') } : this.cluster.feedback();
     this.modeText.content = `kuberikon · ${this.version.split('-')[0]}${readOnly ? t('app.readOnlyBadge') : ''}`;
     this.modeText.fg = readOnly ? this.colors.warn : this.colors.accent;
-    this.resourceNotice.visible = Boolean(feedback.message) && !this.logs && !this.small;
+    this.resourceNotice.visible = Boolean(feedback.message) && (offline || !this.logs) && !this.small;
     this.resourceNotice.content = feedback.message;
     this.resourceNotice.fg = this.colors[feedback.tone];
     this.tabBoxes.forEach((box, index) => {

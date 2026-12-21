@@ -63,7 +63,8 @@ export class ForwardManager extends EventEmitter {
         if (!session.want || this.closing || session.controller.signal.aborted) return;
         session.prepared = await this.backend(session.profile).prepareForward(session.configuration.spec, session.controller.signal);
         if (!session.want || this.closing || session.controller.signal.aborted) return;
-        this.watchConnection(session);
+        session.connection = this.connectionFor(session.profile);
+        session.connection.sessions.add(session);
         this.launch(session);
       } catch (error) {
         if (!session.want) return;
@@ -77,16 +78,22 @@ export class ForwardManager extends EventEmitter {
     await session.pending;
   }
 
-  watchConnection(session) {
-    const key = JSON.stringify([session.profile.file, session.profile.context]);
+  connectionFor(profile) {
+    const key = JSON.stringify([profile.file, profile.context]);
     let connection = this.connections.get(key);
     if (!connection) {
-      connection = { key, profile: session.profile, sessions: new Set(), failures: 0, offline: false };
+      connection = { key, profile, sessions: new Set(), failures: 0, offline: false };
       this.connections.set(key, connection);
       this.scheduleConnectionCheck(connection);
     }
-    connection.sessions.add(session);
-    session.connection = connection;
+    return connection;
+  }
+
+  watchProfile(profile) {
+    const previous = this.profileConnection;
+    if (previous?.profile.file === profile?.file && previous?.profile.context === profile?.context) return;
+    this.profileConnection = profile ? this.connectionFor(profile) : null;
+    return this.releaseConnection(previous);
   }
 
   unwatchConnection(session) {
@@ -94,7 +101,11 @@ export class ForwardManager extends EventEmitter {
     if (!connection) return;
     session.connection = null;
     connection.sessions.delete(session);
-    if (connection.sessions.size) return;
+    return this.releaseConnection(connection);
+  }
+
+  releaseConnection(connection) {
+    if (!connection || connection === this.profileConnection || connection.sessions.size) return;
     clearTimeout(connection.timer);
     connection.controller?.abort();
     this.connections.delete(connection.key);
@@ -140,6 +151,7 @@ export class ForwardManager extends EventEmitter {
         connection.offline = false;
         for (const session of connection.sessions) if (!session.handle) this.scheduleRetry(session);
       }
+      this.emit('change');
     } finally {
       if (connection.controller === controller) connection.controller = null;
       this.scheduleConnectionCheck(connection);
@@ -293,7 +305,7 @@ export class ForwardManager extends EventEmitter {
   async close() {
     this.closing = true;
     this.groups.clear();
-    this.closed ??= Promise.all([...this.sessions.keys()].map(id => this.stop({ id })));
+    this.closed ??= Promise.all([this.watchProfile(null), ...[...this.sessions.keys()].map(id => this.stop({ id }))]);
     await this.closed;
   }
 }
