@@ -3,6 +3,9 @@ name: Build npm package
 on:
   workflow_call:
     inputs:
+      release-version:
+        type: string
+        default: ''
       cache-dependencies:
         type: boolean
         default: true
@@ -42,6 +45,12 @@ jobs:
 
       - name: Set up pinned npm
         run: npm install --global "npm@$(cat .npm-version)" --ignore-scripts --no-audit --no-fund
+
+      - name: Set version from release tag
+        if: inputs.release-version != ''
+        env:
+          RELEASE_VERSION: ${{ inputs.release-version }}
+        run: npm version "$RELEASE_VERSION" --no-git-tag-version --allow-same-version --ignore-scripts
 
       - name: Install build dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
