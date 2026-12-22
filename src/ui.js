@@ -7,7 +7,7 @@ import { ProcessPool } from './processes.js';
 import { KubeBackend, discoverProfiles, fileProfile } from './kube.js';
 import { PrivilegedPorts, authorizeSudo } from './privileged.js';
 import { ForwardManager } from './forwards.js';
-import { oneLine } from './text.js';
+import { oneLine, podAge } from './text.js';
 import { commandKey } from './controls.js';
 import { KeyboardNavigation } from './navigation.js';
 import { t } from './i18n/index.js';
@@ -440,7 +440,7 @@ export class KuberikonApp extends ManagementDialogs {
       if (this.tab === 'pods' || this.tab === 'forwards' && retrying) this.resourceTable.updateRowLabels();
       this.resourceTable.updateDetails();
     }
-    if (this.logs?.sources.some(source => source.status === 'retrying')) this.updateLogMeta();
+    if (this.logs) this.updateLogMeta();
     if (!this.renderer.hasSelection) this.modal?.refresh?.();
     if (this.profile && ['services', 'pods'].includes(this.tab) && !this.logs && !this.modal && !this.small &&
       !this.switching && !this.cluster.request && this.renderer.currentFocusedRenderable !== this.filter && Date.now() >= (this.cluster.nextRefreshAt ?? 0)) {
@@ -684,6 +684,8 @@ export class KuberikonApp extends ManagementDialogs {
       states.push(live ? t('logs.live') : errors ? t('logs.failed') : retrying.length ? t('logs.retrying', { seconds }) :
         opening || !logs.sources.length ? t('logs.connecting') : t('logs.closed'));
     }
+    const pod = logs.sources.length === 1 ? logs.sources[0].pod : this.logViewport.detailRecord?.source.pod;
+    if (pod) states.push(t('details.podStats', { age: podAge(pod), count: pod.restarts }));
     const connection = states.join(' · ');
     this.logConnection.content = connection;
     this.logConnection.fg = errors ? this.colors.error : retrying.length || opening || !logs.sources.length ? this.colors.warn :

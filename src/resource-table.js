@@ -1,5 +1,5 @@
 import { MouseButton, ScrollBoxRenderable, StyledText, bold, fg } from '@opentui/core';
-import { cell, clean, oneLine, statusLabel, hostLabel, age, fitColumns } from './text.js';
+import { cell, clean, oneLine, statusLabel, hostLabel, podAge, fitColumns } from './text.js';
 import { t } from './i18n/index.js';
 import { favoriteKey } from './config.js';
 import { showResourceCard } from './resource-card.js';
@@ -50,7 +50,7 @@ export class ResourceTable {
       [t('column.ready'), 5, item => item.ready, 0],
       [t('column.status'), 12, item => item.status, 0],
       [t('column.restarts'), 8, item => item.restarts, 0],
-      [t('column.age'), 5, item => item.createdAt ? age(item.createdAt) : item.ageText ?? '—', 0],
+      [t('column.age'), 5, podAge, 0],
       [t('column.forwards'), 28, item => this.forwardSummary(item), 3],
     ];
     return fitColumns(definitions, rows, width);
@@ -255,7 +255,7 @@ export class ResourceTable {
       lines.push('', t('details.status', { status: item.status }));
       if (!item.compact) lines.push(t('details.ports', { ports: item.ports.map(port => `${port.name ? port.name + ':' : ''}${port.port}`).join(', ') || '—' }));
       if (item.kind === 'pod') lines.push(t('details.ready', { ready: item.ready, count: item.restarts }),
-        t('details.age', { age: item.createdAt ? age(item.createdAt) : item.ageText ?? '—' }),
+        t('details.age', { age: podAge(item) }),
         ...(item.compact ? ['', detail?.error ? t('details.failed', { reason: oneLine(detail.error) }) : t('details.loading')] :
           [t('details.created', { time: item.createdAt ?? '—' }), t('details.node', { name: item.node || '—' }),
             t('details.ip', { address: item.ips?.join(', ') || item.ip || '—' }), t('details.containers', { names: item.containers.join(', ') })]));

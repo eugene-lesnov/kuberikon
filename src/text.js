@@ -19,6 +19,8 @@ export function age(value, now = Date.now()) {
   return `${Math.floor(hours / 24)}d${hours % 24}h`;
 }
 
+export const podAge = pod => pod.createdAt ? age(pod.createdAt) : pod.ageText ?? '—';
+
 export function limitRecord(value) {
   const text = clean(value);
   const bytes = Buffer.from(text);

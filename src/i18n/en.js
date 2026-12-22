@@ -66,6 +66,7 @@ export default {
   'details.containers': 'Containers  {names}',
   'details.ready': 'Ready       {ready} · restarts {count}',
   'details.age': 'Age         {age}',
+  'details.podStats': 'Age {age} · restarts {count}',
   'details.created': 'Created     {time}',
   'details.journal': 'Recent connection messages',
   'status.stopped': 'Stopped',

@@ -2,7 +2,7 @@ import { ScrollBoxRenderable } from '@opentui/core';
 import { commandKey } from './controls.js';
 import { t } from './i18n/index.js';
 import { declaredForwardPorts } from './ports.js';
-import { clean, oneLine, statusLabel } from './text.js';
+import { clean, oneLine, podAge, statusLabel } from './text.js';
 
 function portRows(resource, records) {
   const declared = declaredForwardPorts(resource);
@@ -107,6 +107,15 @@ export async function showResourceCard(app, item, selectedKey) {
   };
   modal.refresh = () => {
     if (app.closing || request.signal.aborted) return;
+    if (resource?.kind === 'pod') {
+      info.content = [`${scope} · ${oneLine(resource.status)}`,
+        t('details.ready', { ready: resource.ready, count: resource.restarts }),
+        t('details.age', { age: podAge(resource) }),
+        t('details.node', { name: resource.node || '—' }),
+        t('details.ip', { address: resource.ips?.join(', ') || resource.ip || '—' }),
+        t('details.containers', { names: resource.containers.join(', ') }),
+      ].join('\n');
+    }
     const previous = selectedKey;
     rows = portRows(resource, app.resourceTable.relatedForwards(item));
     const options = rows.map(({ key, port, record }) => {
@@ -146,22 +155,13 @@ export async function showResourceCard(app, item, selectedKey) {
   if (!isOpen()) return;
   modal.refresh();
   if (app.renderer.currentFocusedRenderable === scroll) ports.focus();
-  const description = `${scope} · ${oneLine(resource.status)}`;
-  if (resource.kind === 'pod') {
-    info.content = [description,
-      t('details.ready', { ready: resource.ready, count: resource.restarts }),
-      t('details.node', { name: resource.node || '—' }),
-      t('details.ip', { address: resource.ips?.join(', ') || resource.ip || '—' }),
-      t('details.containers', { names: resource.containers.join(', ') }),
-    ].join('\n');
-    return;
-  }
-  const podSection = `${description}\n${t('resource.pods')}\n`;
+  if (resource.kind === 'pod') return;
+  const podSection = `${scope} · ${oneLine(resource.status)}\n${t('resource.pods')}\n`;
   info.content = podSection + t('resource.loadingPods');
   try {
     const pods = await backend.podsFor(profile, resource, request.signal);
     if (isOpen()) info.content = podSection + (pods.map(pod =>
-      `${oneLine(pod.name)} · ${oneLine(pod.ready)} · ${oneLine(pod.status)}`).join('\n') || t('logs.noPods'));
+      `${oneLine(pod.name)} · ${oneLine(pod.ready)} · ${oneLine(pod.status)} · ${t('details.podStats', { age: podAge(pod), count: pod.restarts })}`).join('\n') || t('logs.noPods'));
   } catch (error) {
     if (isOpen()) info.content = podSection + clean(error.message);
   }
