@@ -236,6 +236,12 @@ export class LogViewport extends BoxRenderable {
   selectRecord(direction) {
     if (!this.entries.length) return;
     const current = this.entriesByRecord.get(this.detailRecord);
+    if (!current) {
+      const row = direction < 0 ? this.scrollTop + Math.max(0, this.contentHeight - 1) : this.scrollTop;
+      const index = this.entryIndexAt(row);
+      this.selectRecordAt(direction < 0 && this.entries[index].row > row ? index - 1 : index);
+      return;
+    }
     const index = Math.max(0, Math.min(this.entries.length - 1, this.entries.indexOf(current) + direction));
     this.selectRecordAt(index);
   }
@@ -246,7 +252,7 @@ export class LogViewport extends BoxRenderable {
     this.following = false;
     this.currentMatch = null;
     this.selectedRecord = entry.record;
-    if (entry.row < this.scrollTop || entry.row >= this.scrollTop + this.contentHeight) {
+    if (entry.row + entry.count <= this.scrollTop || entry.row >= this.scrollTop + this.contentHeight) {
       this.scrollTop = Math.min(this.maxTop, entry.row);
     }
     this.draw();
