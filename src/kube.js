@@ -20,6 +20,12 @@ export async function discoverProfiles(directory) {
 const portsOf = items => items.filter(port => (port.protocol ?? 'TCP') === 'TCP')
   .map(port => ({ name: port.name ?? '', port: port.port ?? port.containerPort }));
 
+export function serviceSelectsPod(service, pod) {
+  const selector = Object.entries(service.selector ?? {});
+  return service.namespace === pod.namespace && selector.length > 0 &&
+    selector.every(([key, value]) => pod.labels?.[key] === value);
+}
+
 function podSummary(pod) {
   const containers = pod.spec.containers ?? [];
   const statuses = pod.status?.containerStatuses ?? [];
@@ -157,8 +163,7 @@ export class KubeBackend {
     const resource = pod.compact ? await this.resource(profile, pod, signal) : pod;
     const cached = this.serviceLists.get(JSON.stringify([profile.file, profile.context, pod.namespace]));
     const services = cached && Date.now() - cached.at < 30000 ? cached.value : await this.list(profile, pod.namespace, 'service', signal);
-    return services.filter(service => Object.keys(service.selector).length &&
-      Object.entries(service.selector).every(([key, value]) => resource.labels?.[key] === value));
+    return services.filter(service => serviceSelectsPod(service, resource));
   }
 
   prepareForward(spec, signal) { return this.privileged.prepare(spec, signal); }

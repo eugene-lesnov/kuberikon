@@ -12,7 +12,7 @@ export class LogStreams {
     this.logClosures = new Set();
   }
 
-  async changeLogSources(candidates, { automatic = false, replace = false } = {}) {
+  async changeLogSources(candidates, { automatic = false } = {}) {
     const app = this.app;
     const logs = app.logs;
     if (!logs || app.closing || !candidates.length || candidates.length > maxLogSources) return;
@@ -22,21 +22,24 @@ export class LogStreams {
     const revision = logs.sourceRevision = (logs.sourceRevision ?? 0) + 1;
     const previous = logs.sources;
     const sources = candidates.map(candidate => previous.find(source => this.logSourceKey(source) === this.logSourceKey(candidate)) ?? {
-      pod: candidate.pod, container: candidate.container, serviceTarget: candidate.serviceTarget,
+      streamId: candidate.streamId ?? Symbol(), pod: candidate.pod, container: candidate.container, serviceTarget: candidate.serviceTarget,
       label: `${candidate.pod.namespace}/${candidate.pod.name}/${candidate.container}`, status: 'opening',
     });
     logs.sources = sources;
     const history = new Set(sources);
-    const replaceAll = replace && !previous.some(source => history.has(source));
+    const stopped = previous.filter(source => !history.has(source));
+    const replaceAll = !automatic && previous.length > 0 && stopped.length === previous.length;
     if (replaceAll) logs.buffer.clear();
-    else if (replace) logs.buffer.records = logs.buffer.records.filter(record => history.has(record.source));
-    else for (const record of logs.buffer.records) history.add(record.source);
+    else if (!automatic && stopped.length) {
+      const removed = new Set(stopped.map(source => source.streamId));
+      logs.buffer.records = logs.buffer.records.filter(record => !removed.has(record.source.streamId));
+    }
+    for (const record of logs.buffer.records) history.add(record.source);
     const combined = new Set([...history].map(source => this.logSourceKey(source))).size > 1;
     for (const source of history) {
       source.caption = combined ? `${source.pod.name}/${source.container}` : '';
     }
     logs.buffer.displayed = 0;
-    const stopped = previous.filter(source => !sources.includes(source));
     const closing = Promise.allSettled(stopped.map(source => this.stopLogSource(source)));
     this.logClosures.add(closing);
     await closing;
@@ -371,7 +374,8 @@ export class LogStreams {
       this.logMessage(logs, source.message, true);
       return;
     }
-    return this.changeLogSources(logs.sources.map(other => other === source ? { pod, container: source.container, serviceTarget: source.serviceTarget } : other), { automatic: true });
+    const replacement = { streamId: source.streamId, pod, container: source.container, serviceTarget: source.serviceTarget };
+    return this.changeLogSources(logs.sources.map(other => other === source ? replacement : other), { automatic: true });
   }
 
   async recoverLogSource(logs, source, { readHistory = false } = {}) {

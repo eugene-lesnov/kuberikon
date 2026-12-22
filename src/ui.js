@@ -4,7 +4,7 @@ import {
 } from '@opentui/core';
 import stringWidth from 'string-width';
 import { ProcessPool } from './processes.js';
-import { KubeBackend, discoverProfiles, fileProfile } from './kube.js';
+import { KubeBackend, discoverProfiles, fileProfile, serviceSelectsPod } from './kube.js';
 import { PrivilegedPorts, authorizeSudo } from './privileged.js';
 import { ForwardManager } from './forwards.js';
 import { oneLine, podAge } from './text.js';
@@ -593,22 +593,26 @@ export class KuberikonApp extends ManagementDialogs {
   chooseLogSources(add = false) {
     const logs = this.logs;
     if (!logs) return;
-    showLogPods(this, { mode: add ? 'add' : 'manage', onChoose: async (pods, serviceNames) => {
+    showLogPods(this, { mode: add ? 'add' : 'manage', onChoose: async (pods, service) => {
       if (this.logs !== logs || this.closing) return;
       const current = logs.sources;
       const names = new Set(pods.map(pod => pod.name));
-      const retained = current.filter(source => add || names.has(source.pod.name));
+      const retained = new Set(current.filter(source => add || names.has(source.pod.name)).map(source => source.streamId));
       const extra = pods.filter(pod => !current.some(source => source.pod.name === pod.name));
-      if (!extra.length && retained.length === current.length) return;
-      if (retained.length + extra.length > maxLogSources) throw new Error(t('error.logSources'));
+      if (!extra.length && retained.size === current.length) return;
+      if (retained.size + extra.length > maxLogSources) throw new Error(t('error.logSources'));
       const request = this.logStreams.beginLogAction(logs);
       const backend = this.cluster.backend(logs.profile);
       const selected = await Promise.all(extra.map(pod => backend.resource(logs.profile, pod, request.signal, { fresh: true })));
-      if (request.signal.aborted || this.logs !== logs || this.closing || logs.sources !== current) return;
+      if (request.signal.aborted || this.logs !== logs || this.closing) return;
       if (selected.some(pod => !pod.containers.length)) throw new Error(t('logs.noContainers'));
-      const added = selected.map(pod => ({ pod, container: pod.defaultContainer ?? pod.containers[0],
-        serviceTarget: serviceNames.has(pod.name) ? logs.target : undefined }));
-      return this.logStreams.changeLogSources([...retained, ...added], { replace: retained.length < current.length });
+      const sources = logs.sources.filter(source => retained.has(source.streamId) || extra.some(pod => pod.name === source.pod.name));
+      for (const pod of selected) {
+        if (sources.some(source => source.pod.name === pod.name)) continue;
+        sources.push({ pod, container: pod.defaultContainer ?? pod.containers[0],
+          serviceTarget: service && serviceSelectsPod(service, pod) ? service : undefined });
+      }
+      return this.logStreams.changeLogSources(sources);
     } });
   }
 
@@ -623,7 +627,7 @@ export class KuberikonApp extends ManagementDialogs {
       if (this.logs !== logs || !logs.sources.includes(source)) return;
       const next = { pod, container, serviceTarget: source.serviceTarget };
       if (this.logStreams.logSourceKey(next) === this.logStreams.logSourceKey(source)) return;
-      return this.logStreams.changeLogSources(logs.sources.map(item => item === source ? next : item), { replace: true });
+      return this.logStreams.changeLogSources(logs.sources.map(item => item === source ? next : item));
     }, pod.name, Math.max(0, pod.containers.indexOf(source.container)));
   }
 

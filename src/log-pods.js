@@ -26,18 +26,17 @@ export function showLogPods(app, { mode, pods = [], target = app.logs?.target, m
   const add = mode === 'add';
   const multiple = manage || add || mode === 'open';
   const showStreams = manage || previousRun || mode === 'remove';
-  const service = target?.kind === 'service';
+  let service = target?.kind === 'service' ? target : null;
   const namespace = target?.namespace ?? logs.sources[0].pod.namespace;
   const title = { open: 'logs.choosePod', manage: 'logs.sourcesTitle', previous: 'logs.previous', add: 'logs.addPod', remove: 'logs.removePod', replace: 'logs.replacePod' };
   const modal = app.showModal(t(title[mode]), { width: 112, height: 30 });
   let scope = previousRun ? 'active' : service ? 'service' : add ? 'namespace' : 'active';
   let request;
   let loadError = '';
-  let serviceNames = new Set();
   let sources = logs?.sources;
   let active = new Map(sources?.map(item => [item.pod.name, item]));
   const initial = manage ? sources.map(item => item.pod) : pods.filter(pod => marked?.has(pod.name));
-  let marks = new Map(initial.map(pod => [pod.name, pod]));
+  const marks = new Map(initial.map(pod => [pod.name, pod]));
   let edited = false;
   let matches = [];
   let warning = '';
@@ -57,12 +56,16 @@ export function showLogPods(app, { mode, pods = [], target = app.logs?.target, m
   const source = () => active.get(current()?.name);
   const limit = () => maxLogSources - (add ? active.size : 0);
   const allMarked = () => matches.length > 0 && matches.every(pod => marks.has(pod.name));
+  const alreadyAdded = () => add && edited && marks.size === 0;
   const submit = (useMarks = edited || marks.size > 0) => {
+    if (app.modal !== modal) return;
+    if (sources !== logs?.sources) modal.refresh();
+    if (alreadyAdded()) return app.closeModal();
     const selected = useMarks ? [...marks.values()] : current() ? [current()] : [];
-    if (app.modal !== modal || !selected.length || selected.length > limit()) return;
+    if (!selected.length || selected.length > limit()) return;
     if (previousRun) return showPreviousLogs(app, source());
     app.closeModal();
-    return onChoose(selected, serviceNames);
+    return onChoose(selected, service);
   };
   const toggle = (items, clear) => {
     if (!clear && (items.length > limit() || marks.size + items.filter(pod => !marks.has(pod.name)).length > limit())) {
@@ -105,7 +108,7 @@ export function showLogPods(app, { mode, pods = [], target = app.logs?.target, m
   const replace = manage && action('b', 'logs.replace', () => app.chooseReplacementPod(source()), () => source()?.needsReplacement);
   const footer = app.buttonRow(modal.dialog, { footer: true });
   const cancel = app.button(footer, t('dialog.cancel'), () => app.cancelModal());
-  const apply = app.button(footer, t('dialog.open'), submit, { primary: true, enabled: () => marks.size > 0 || Boolean(current()) });
+  const apply = app.button(footer, t('dialog.open'), submit, { primary: true, enabled: () => alreadyAdded() || marks.size > 0 || Boolean(current()) });
 
   function update() {
     const item = source();
@@ -130,8 +133,8 @@ export function showLogPods(app, { mode, pods = [], target = app.logs?.target, m
     return prefix + row(pod.name, pod.ready, pod.status, pod.restarts, podAge(pod), streamStatus(active.get(pod.name)));
   }
 
-  function render() {
-    const previous = current()?.name ?? marks.keys().next().value ?? (previousRun ? app.logViewport.detailRecord?.source.pod.name : undefined);
+  function render(preferredName) {
+    const previous = preferredName ?? current()?.name ?? marks.keys().next().value ?? (previousRun ? app.logViewport.detailRecord?.source.pod.name : undefined);
     const terms = search.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
     const rows = showStreams ? [...active.values()].map(item => item.pod) : [];
     for (const pod of pods) if (mode === 'replace' || !active.has(pod.name)) rows.push(pod);
@@ -143,7 +146,7 @@ export function showLogPods(app, { mode, pods = [], target = app.logs?.target, m
     heading.content = ' ' + (multiple ? '    ' : '') + row(t('column.name'), t('column.ready'), t('column.status'), t('column.restarts'), t('column.age'), t('logs.stream'));
     select.options = matches.map(pod => ({ name: label(pod), description: '', value: pod }));
     select.setSelectedIndex(Math.max(0, matches.findIndex(pod => pod.name === previous)));
-    if (!matches.length && select.focused) (browse || search).focus();
+    if (!matches.length && select.focused) (alreadyAdded() ? apply : browse || search).focus();
     select.visible = Boolean(matches.length);
     empty.visible = !select.visible;
     empty.content = request ? t('resource.loadingPods') : t(terms.length ? 'logs.noPodMatches' : 'logs.noAvailable');
@@ -151,7 +154,7 @@ export function showLogPods(app, { mode, pods = [], target = app.logs?.target, m
     context.content = `${namespace} · ${scopeLabel}`;
     if (browse) app.setActionLabel(browse, t(scope !== 'namespace' ? 'logs.namespacePods' : service ? 'logs.servicePods' : 'logs.activePods'));
     if (all) app.setActionLabel(all, t(allMarked() ? 'logs.clearAll' : 'logs.selectAll'));
-    app.setActionLabel(apply, t(mode === 'remove' ? 'logs.removePod' : add ? 'logs.addSelected' :
+    app.setActionLabel(apply, t(alreadyAdded() ? 'dialog.close' : mode === 'remove' ? 'logs.removePod' : add ? 'logs.addSelected' :
       marks.size ? 'logs.openSelected' : 'dialog.open'));
     if (multiple) modal.navigationHint = t(edited ? 'logs.podKeys' : 'logs.openPodKeys');
     app.navigation.refresh();
@@ -172,11 +175,11 @@ export function showLogPods(app, { mode, pods = [], target = app.logs?.target, m
       if (scope === 'service') {
         const resource = await backend.resource(logs.profile, target, controller.signal, { fresh: true });
         if (controller.signal.aborted || app.closing) return;
+        service = resource;
         result = await backend.podsFor(logs.profile, resource, controller.signal);
       } else result = await backend.list(logs.profile, namespace, 'pod', controller.signal);
       if (controller.signal.aborted || app.closing) return;
       pods = result;
-      if (scope === 'service') serviceNames = new Set(pods.map(pod => pod.name));
     } catch (error) {
       if (controller.signal.aborted || app.closing) return;
       loadError = error.message;
@@ -188,17 +191,21 @@ export function showLogPods(app, { mode, pods = [], target = app.logs?.target, m
 
   modal.refresh = () => {
     if (sources !== logs?.sources) {
+      const focusedStream = source()?.streamId;
+      if (manage || add) pods = pods.filter(pod => !active.has(pod.name));
+      if (manage) {
+        const unchecked = new Set();
+        for (const item of sources) {
+          if (!marks.delete(item.pod.name)) unchecked.add(item.streamId);
+        }
+        for (const item of logs.sources) {
+          if (!unchecked.has(item.streamId)) marks.set(item.pod.name, item.pod);
+        }
+      }
       sources = logs.sources;
       active = new Map(sources.map(item => [item.pod.name, item]));
-      if (manage) {
-        marks = new Map(sources.map(item => [item.pod.name, item.pod]));
-        edited = false;
-      }
-      if (add) {
-        for (const name of active.keys()) marks.delete(name);
-        edited = marks.size > 0;
-      }
-      render();
+      if (add) for (const name of active.keys()) marks.delete(name);
+      render(sources.find(item => item.streamId === focusedStream)?.pod.name);
       return;
     }
     if (!showStreams) return;
