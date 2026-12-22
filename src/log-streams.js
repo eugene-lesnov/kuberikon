@@ -4,6 +4,7 @@ import { t } from './i18n/index.js';
 
 const permanentLogError = /forbidden|unauthorized|permission denied|\b(?:ENOENT|ENOTDIR|EISDIR|EACCES)\b|unknown flag|unknown command|invalid configuration|error loading config|kubeconfig|\.kuber|current-context|selected context|static credentials|not found in PATH|no context exists|context .*does not exist|certificate (?:has expired|signed by unknown|is not)|x509:|container .* (?:not found|not valid)|container .* is not valid/i;
 const missingPod = /\bNotFound\b|\bpods?\b[^\n]*\bnot found\b/i;
+export const maxLogSources = 16;
 
 export class LogStreams {
   constructor(app) {
@@ -11,10 +12,10 @@ export class LogStreams {
     this.logClosures = new Set();
   }
 
-  async changeLogSources(candidates, { automatic = false, restart = false } = {}) {
+  async changeLogSources(candidates, { automatic = false, replace = false } = {}) {
     const app = this.app;
     const logs = app.logs;
-    if (!logs || app.closing || !candidates.length || candidates.length > 16) return;
+    if (!logs || app.closing || !candidates.length || candidates.length > maxLogSources) return;
     if (!automatic) this.beginLogAction(logs);
     this.cancelLogHistory(logs);
     logs.historyError = null;
@@ -25,29 +26,27 @@ export class LogStreams {
       label: `${candidate.pod.namespace}/${candidate.pod.name}/${candidate.container}`, status: 'opening',
     });
     logs.sources = sources;
-    const history = new Set([...logs.buffer.records.map(record => record.source), ...sources]);
+    const history = new Set(sources);
+    const replaceAll = replace && !previous.some(source => history.has(source));
+    if (replaceAll) logs.buffer.clear();
+    else if (replace) logs.buffer.records = logs.buffer.records.filter(record => history.has(record.source));
+    else for (const record of logs.buffer.records) history.add(record.source);
     const combined = new Set([...history].map(source => this.logSourceKey(source))).size > 1;
     for (const source of history) {
       source.caption = combined ? `${source.pod.name}/${source.container}` : '';
     }
     logs.buffer.displayed = 0;
-    const stopped = previous.filter(source => !sources.includes(source) || restart);
+    const stopped = previous.filter(source => !sources.includes(source));
     const closing = Promise.allSettled(stopped.map(source => this.stopLogSource(source)));
     this.logClosures.add(closing);
     await closing;
     this.logClosures.delete(closing);
-    if (app.logs !== logs || app.closing || logs.sourceRevision !== revision) return;
-    if (restart) {
-      logs.buffer.clear();
-      app.resetLogHistory();
-      for (const source of sources) {
-        source.lastTimestamp = null; source.retries = 0;
-        source.historyComplete = false; source.historyTail = initialLogLines;
-      }
-    }
+    if (app.logs !== logs || app.closing) return;
+    if (replaceAll && logs.sourceRevision === revision) app.resetLogHistory();
     for (const source of sources) {
-      if (logs.sources.includes(source) && (!previous.includes(source) || restart) && !source.handle) this.openLogStream(logs, source);
+      if (logs.sources.includes(source) && !previous.includes(source) && !source.handle) this.openLogStream(logs, source);
     }
+    if (logs.sourceRevision !== revision) { app.updateLogMeta(); return; }
     logs.dirty = true;
     const failure = sources.find(source => source.status === 'error')?.message;
     this.logMessage(logs, failure || t('logs.open'), Boolean(failure));
@@ -151,7 +150,7 @@ export class LogStreams {
     for (const { value: { source, pod, lastTimestamp, count, tail } } of results) {
       source.historyTail = tail;
       source.historyComplete = count < tail;
-      if (!reload || source.handle || source.recoveryController) continue;
+      if (!reload || source.handle || source.recoveryController || source.stopping) continue;
       clearTimeout(source.retryTimer);
       source.retryTimer = null;
       source.retryAt = null;
@@ -309,6 +308,20 @@ export class LogStreams {
     const stopping = Promise.resolve(handle?.stop()).finally(() => { if (source.stopping === stopping) source.stopping = null; });
     source.stopping = stopping;
     return stopping;
+  }
+
+  async reconnectLogSource(logs, source) {
+    if (this.app.logs !== logs || this.app.closing || !logs.sources.includes(source) || source.status === 'opening') return;
+    source.status = 'opening';
+    source.message = '';
+    source.retries = 0;
+    this.app.updateHeader();
+    await this.stopLogSource(source);
+    if (this.app.logs !== logs || this.app.closing || !logs.sources.includes(source) || source.handle) return;
+    await this.runLogRecovery(logs, source, { readHistory: true });
+    if (this.app.logs === logs && logs.sources.includes(source) && source.status === 'live') {
+      this.logMessage(logs, t('logs.reconnected', { name: source.pod.name }));
+    }
   }
 
   scheduleLogRetry(logs, source) {

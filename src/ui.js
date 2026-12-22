@@ -16,7 +16,8 @@ import { LogBuffer } from './logs.js';
 import { LogViewport } from './log-viewport.js';
 import { ManagementDialogs } from './management.js';
 import { ClusterSession } from './cluster-session.js';
-import { LogStreams } from './log-streams.js';
+import { LogStreams, maxLogSources } from './log-streams.js';
+import { showLogPods } from './log-pods.js';
 import { ResourceTable } from './resource-table.js';
 import { AppCommands } from './commands.js';
 
@@ -308,6 +309,7 @@ export class KuberikonApp extends ManagementDialogs {
       this.modal.layer.visible = !this.small;
       this.modal.dialog.width = Math.min(this.modal.width, this.renderer.width - 4);
       this.modal.dialog.maxHeight = Math.max(10, this.renderer.height - 2);
+      if (!this.small) this.modal.onResize?.();
     }
     if (!this.logs) this.resourceTable.renderTable();
     else this.flushLogs(true);
@@ -531,9 +533,9 @@ export class KuberikonApp extends ManagementDialogs {
     const pods = target.kind === 'pod' ? [target] : await backend.podsFor(profile, target, controller.signal);
     if (controller.signal.aborted || this.closing) return;
     if (!pods.length) throw new Error(t('logs.noPods'));
-    const selectPod = async pod => {
+    const selectPods = async choices => {
       if (controller.signal.aborted || this.closing) return;
-      const selected = await Promise.all((pod === 'all' ? pods : [pod]).map(candidate =>
+      const selected = await Promise.all(choices.map(candidate =>
         candidate.compact ? backend.resource(profile, candidate, controller.signal) : candidate));
       if (controller.signal.aborted || this.closing) return;
       if (selected.some(item => !item.containers.length)) throw new Error(t('logs.noContainers'));
@@ -541,15 +543,16 @@ export class KuberikonApp extends ManagementDialogs {
         serviceTarget: target.kind === 'service' ? { kind: target.kind, name: target.name, namespace: target.namespace } : undefined })),
         { target });
     };
-    if (pods.length === 1) await selectPod(pods[0]);
-    else this.pick(t('logs.choosePod'), [
-      ...(pods.length <= 16 ? [{ name: t('logs.allPods', { count: pods.length }), description: '', value: 'all' }] : []),
-      ...pods.map(pod => ({ name: pod.name, description: `${pod.ready} · ${pod.status}`, value: pod })),
-    ], selectPod);
+    if (pods.length === 1) await selectPods(pods);
+    else {
+      const previous = this.lastLogPods;
+      const marked = previous && previous.key === backend.resourceKey(profile, target) ? previous.names : undefined;
+      showLogPods(this, { mode: 'open', target, pods, marked, onChoose: selectPods });
+    }
   }
 
   async startLogSources(profile, sources, { target } = {}) {
-    if (this.closing || !sources.length || sources.length > 16) return;
+    if (this.closing || !sources.length || sources.length > maxLogSources) return;
     const controller = this.beginAction();
     const generation = ++this.logGeneration;
     await this.closeLogs(false);
@@ -569,74 +572,59 @@ export class KuberikonApp extends ManagementDialogs {
     if (this.logs === logs) this.logViewport.focus();
   }
 
-  async chooseReplacementPod() {
+  async chooseReplacementPod(source) {
     const logs = this.logs;
-    const sources = logs?.sources.filter(source => source.needsReplacement && source.serviceTarget) ?? [];
-    if (!sources.length) return;
-    const choose = async source => {
-      if (this.logs !== logs || !logs.sources.includes(source)) return;
-      const controller = this.logStreams.beginLogAction(logs);
-      const pods = await this.logStreams.replacementPods(logs, source, controller.signal);
-      if (controller.signal.aborted || this.logs !== logs || !logs.sources.includes(source)) return;
-      if (!pods.length) { this.setStatus(t('logs.noPods')); return; }
-      this.pick(t('logs.replacePod'), pods.map(pod => ({ name: pod.name, description: `${pod.ready} · ${pod.status}`, value: pod })),
-        pod => this.logStreams.replaceLogPod(logs, source, pod, controller.signal));
-    };
-    if (sources.length === 1) return choose(sources[0]);
-    this.pick(t('logs.replacePod'), sources.map(source => ({ name: source.pod.name, description: source.container, value: source })), choose);
-  }
-
-  async addLogPod() {
-    const logs = this.logs;
-    if (!logs || logs.sources.length >= 16) throw new Error(t('error.logSources'));
+    if (!logs?.sources.includes(source) || !source.needsReplacement || !source.serviceTarget) return;
+    this.closeModal();
     const controller = this.logStreams.beginLogAction(logs);
-    const pods = await this.cluster.backend(logs.profile).list(logs.profile, logs.sources[0].pod.namespace, 'pod', controller.signal);
-    if (controller.signal.aborted || this.closing || this.logs !== logs) return;
-    const available = pods.filter(pod => !logs.sources.some(source => source.pod.name === pod.name));
-    if (!available.length) throw new Error(t('logs.noPods'));
-    this.pick(t('logs.addPod'), available.map(pod => ({ name: pod.name, description: pod.status, value: pod })), async candidate => {
-      if (this.logs !== logs) return;
+    const pods = await this.logStreams.replacementPods(logs, source, controller.signal);
+    if (controller.signal.aborted || this.logs !== logs || !logs.sources.includes(source)) return;
+    if (!pods.length) { this.setStatus(t('logs.noPods')); return; }
+    showLogPods(this, { mode: 'replace', target: source.serviceTarget, pods,
+      onChoose: ([pod]) => this.logStreams.replaceLogPod(logs, source, pod, controller.signal) });
+  }
+
+  addLogPod() {
+    const logs = this.logs;
+    if (!logs || logs.sources.length >= maxLogSources) throw new Error(t('error.logSources'));
+    this.chooseLogSources(true);
+  }
+
+  chooseLogSources(add = false) {
+    const logs = this.logs;
+    if (!logs) return;
+    showLogPods(this, { mode: add ? 'add' : 'manage', onChoose: async (pods, serviceNames) => {
+      if (this.logs !== logs || this.closing) return;
+      const current = logs.sources;
+      const names = new Set(pods.map(pod => pod.name));
+      const retained = current.filter(source => add || names.has(source.pod.name));
+      const extra = pods.filter(pod => !current.some(source => source.pod.name === pod.name));
+      if (!extra.length && retained.length === current.length) return;
+      if (retained.length + extra.length > maxLogSources) throw new Error(t('error.logSources'));
       const request = this.logStreams.beginLogAction(logs);
-      const pod = await this.cluster.backend(logs.profile).resource(logs.profile, candidate, request.signal);
-      if (request.signal.aborted || this.closing || this.logs !== logs) return;
-      if (!pod.containers.length) throw new Error(t('logs.noContainers'));
-      return this.logStreams.changeLogSources([...logs.sources, { pod, container: pod.defaultContainer ?? pod.containers[0] }]);
-    });
+      const backend = this.cluster.backend(logs.profile);
+      const selected = await Promise.all(extra.map(pod => backend.resource(logs.profile, pod, request.signal, { fresh: true })));
+      if (request.signal.aborted || this.logs !== logs || this.closing || logs.sources !== current) return;
+      if (selected.some(pod => !pod.containers.length)) throw new Error(t('logs.noContainers'));
+      const added = selected.map(pod => ({ pod, container: pod.defaultContainer ?? pod.containers[0],
+        serviceTarget: serviceNames.has(pod.name) ? logs.target : undefined }));
+      return this.logStreams.changeLogSources([...retained, ...added], { replace: retained.length < current.length });
+    } });
   }
 
-  chooseLogSources() {
+  async chooseLogContainer(source) {
     const logs = this.logs;
-    if (!logs) return;
-    this.pick(t('logs.sourcesTitle'), [
-      ...(logs.target?.kind === 'service' ? [{ name: t('logs.choosePod'), description: '', value: 'pod' }] : []),
-      { name: t('logs.chooseContainer'), description: '', value: 'container' },
-      ...(logs.sources.length < 16 ? [{ name: t('logs.addPod'), description: '', value: 'add' }] : []),
-      ...(logs.sources.length > 1 ? [{ name: t('logs.removePod'), description: '', value: 'remove' }] : []),
-      ...(logs.sources.some(source => source.needsReplacement && source.serviceTarget) ? [{ name: t('logs.replacePod'), description: '', value: 'replace' }] : []),
-    ], action => {
-      if (this.logs !== logs) return;
-      if (action === 'pod') return this.chooseLogPod();
-      if (action === 'container') return this.chooseLogContainer();
-      if (action === 'add') return this.addLogPod();
-      if (action === 'remove') return this.removeLogPod();
-      if (action === 'replace') return this.chooseReplacementPod();
-    });
-  }
-
-  async chooseLogContainer() {
-    const logs = this.logs;
-    if (!logs) return;
-    const choose = async source => {
-      const controller = this.logStreams.beginLogAction(logs);
-      const pod = await this.cluster.backend(logs.profile).resource(logs.profile, source.pod, controller.signal, { fresh: true });
-      if (controller.signal.aborted || this.logs !== logs || !logs.sources.includes(source)) return;
-      this.pick(t('logs.chooseContainer'), pod.containers.map(container => ({ name: container, description: '', value: container })), container => {
-        if (this.logs !== logs || !logs.sources.includes(source)) return;
-        return this.logStreams.changeLogSources(logs.sources.map(item => item === source ? { pod, container, serviceTarget: source.serviceTarget } : item), { restart: true });
-      });
-    };
-    if (logs.sources.length === 1) await choose(logs.sources[0]);
-    else this.pick(t('logs.choosePod'), logs.sources.map(source => ({ name: source.pod.name, description: source.container, value: source })), choose);
+    if (!logs?.sources.includes(source)) return;
+    this.closeModal();
+    const controller = this.logStreams.beginLogAction(logs);
+    const pod = await this.cluster.backend(logs.profile).resource(logs.profile, source.pod, controller.signal, { fresh: true });
+    if (controller.signal.aborted || this.logs !== logs || !logs.sources.includes(source)) return;
+    this.pick(t('logs.chooseContainer'), pod.containers.map(container => ({ name: container, description: '', value: container })), container => {
+      if (this.logs !== logs || !logs.sources.includes(source)) return;
+      const next = { pod, container, serviceTarget: source.serviceTarget };
+      if (this.logStreams.logSourceKey(next) === this.logStreams.logSourceKey(source)) return;
+      return this.logStreams.changeLogSources(logs.sources.map(item => item === source ? next : item), { replace: true });
+    }, pod.name, Math.max(0, pod.containers.indexOf(source.container)));
   }
 
   resetLogHistory() {
@@ -763,40 +751,26 @@ export class KuberikonApp extends ManagementDialogs {
     this.logViewport.setQuery(text);
   }
 
-  async chooseLogPod() {
-    const logs = this.logs;
-    if (!logs) return;
-    if (logs.target?.kind !== 'service') return this.chooseLogContainer();
-    const controller = this.logStreams.beginLogAction(logs);
-    const backend = this.cluster.backend(logs.profile);
-    const service = await backend.resource(logs.profile, logs.target, controller.signal, { fresh: true });
-    const pods = await backend.podsFor(logs.profile, service, controller.signal);
-    if (controller.signal.aborted || this.logs !== logs || this.closing) return;
-    if (!pods.length) throw new Error(t('logs.noPods'));
-    this.pick(t('logs.choosePod'), [
-      ...(pods.length <= 16 ? [{ name: t('logs.allPods', { count: pods.length }), description: '', value: 'all' }] : []),
-      ...pods.map(pod => ({ name: pod.name, description: `${pod.ready} · ${pod.status}`, value: pod })),
-    ], async choice => {
-      if (this.logs !== logs) return;
-      const request = this.logStreams.beginLogAction(logs);
-      const selected = await Promise.all((choice === 'all' ? pods : [choice]).map(pod => backend.resource(logs.profile, pod, request.signal, { fresh: true })));
-      if (request.signal.aborted || this.logs !== logs || this.closing) return;
-      if (selected.some(pod => !pod.containers.length)) throw new Error(t('logs.noContainers'));
-      return this.logStreams.changeLogSources(selected.map(pod => ({ pod, container: pod.defaultContainer ?? pod.containers[0], serviceTarget: logs.target })), { restart: true });
-    });
-  }
-
-  removeLogPod() {
+  removeLogPod(source) {
     const logs = this.logs;
     if (!logs || logs.sources.length <= 1) return;
-    this.pick(t('logs.removePod'), logs.sources.map(source => ({ name: source.pod.name, description: source.container, value: source })),
-      source => this.logs === logs && this.logStreams.changeLogSources(logs.sources.filter(item => item !== source)));
+    const remove = pod => {
+      if (this.logs !== logs || logs.sources.length <= 1) return;
+      return this.logStreams.changeLogSources(logs.sources.filter(item => item.pod.name !== pod.name));
+    };
+    if (!source) return showLogPods(this, { mode: 'remove', onChoose: ([pod]) => remove(pod) });
+    this.closeModal();
+    return remove(source.pod);
   }
 
   async closeLogs(invalidate = true) {
     if (invalidate) this.logGeneration++;
     const logs = this.logs;
     if (!logs) return;
+    if (!this.closing && logs.target?.kind === 'service') {
+      this.lastLogPods = { key: this.cluster.backend(logs.profile).resourceKey(logs.profile, logs.target),
+        names: new Set(logs.sources.map(source => source.pod.name)) };
+    }
     this.logStreams.cancelLogHistory(logs);
     if (this.actionRequest === logs.actionRequest) logs.actionRequest?.abort();
     this.logs = null;
