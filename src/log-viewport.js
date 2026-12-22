@@ -144,13 +144,18 @@ export class LogViewport extends BoxRenderable {
 
   setRecords(records) {
     const last = this.records.at(-1);
-    const append = this.recordSource === records && records.length >= this.records.length &&
+    const sameBuffer = this.recordSource === records && records.length >= this.records.length &&
       (!last || last.display === this.allEntries?.get(last)?.text);
-    if (append && records.length === this.records.length) return;
+    if (sameBuffer && records.length === this.records.length) return;
     const anchor = this.anchor();
-    const start = append ? this.records.length : 0;
+    let start = sameBuffer ? this.records.length : 0;
+    while (start && this.records[start - 1] !== records[start - 1]) {
+      start--;
+      if (this.entries.at(-1)?.record === this.records[start]) this.entries.pop();
+    }
     this.recordSource = records;
-    this.records = [...records];
+    if (!start) this.records = [...records];
+    else for (let index = start; index < records.length; index++) this.records[index] = records[index];
     this.rebuild(anchor, start);
   }
 
@@ -162,8 +167,9 @@ export class LogViewport extends BoxRenderable {
     const entriesByRecord = start ? this.entriesByRecord : new Map();
     const entries = start ? this.entries : [];
     const pattern = this.query ? literalPattern(this.query) : null;
-    let total = start ? this.total : 0;
-    let matches = start ? this.matchCount : 0;
+    const last = entries.at(-1);
+    let total = last ? last.row + last.count : 0;
+    let matches = last ? last.hit + last.hitCount : 0;
     for (let index = start; index < this.records.length; index++) {
       const record = this.records[index];
       const text = record.display ?? '';

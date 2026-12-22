@@ -10,6 +10,8 @@ import { t } from './i18n/index.js';
 
 export const initialLogLines = 500;
 
+const compareRecords = (left, right) => left.time - right.time || left.fraction.localeCompare(right.fraction);
+
 export class LogBuffer {
   records = [];
   sequence = 0;
@@ -45,7 +47,7 @@ export class LogBuffer {
       }
     }
     if (added.length) {
-      this.records = this.records.concat(added).sort((left, right) => left.time - right.time || left.fraction.localeCompare(right.fraction));
+      this.records = this.records.concat(added).sort(compareRecords);
       this.displayed = 0;
     }
     return added;
@@ -53,10 +55,20 @@ export class LogBuffer {
 
   matching(query = '') {
     const lower = query.toLowerCase();
+    let sortFrom;
     for (let index = this.displayed; index < this.records.length; index++) {
       const record = this.records[index];
+      if (index && compareRecords(this.records[index - 1], record) > 0) {
+        sortFrom ??= this.displayed;
+        while (sortFrom > 0 && compareRecords(this.records[sortFrom - 1], record) > 0) sortFrom--;
+      }
       record.caption = record.source.caption;
       record.display = (record.caption ? `[${record.caption}] ` : '') + record.text;
+    }
+    if (sortFrom === 0) this.records.sort(compareRecords);
+    else if (sortFrom !== undefined) {
+      const tail = this.records.slice(sortFrom).sort(compareRecords);
+      for (let index = 0; index < tail.length; index++) this.records[sortFrom + index] = tail[index];
     }
     this.displayed = this.records.length;
     return lower ? this.records.filter(record => [record.display, record.source.label].some(text => text.toLowerCase().includes(lower))) : this.records;
