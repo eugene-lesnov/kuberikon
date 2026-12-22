@@ -44,7 +44,7 @@ export function showLogPods(app, { mode, pods = [], target = app.logs?.target, m
   modal.onClose = () => request?.abort();
 
   const context = app.label(modal.dialog, '');
-  const search = app.input({ placeholder: t('logs.searchPods'), maxLength: 160 });
+  const search = app.input({ placeholder: t(showStreams ? 'logs.searchSources' : 'logs.searchPods'), maxLength: 160 });
   modal.dialog.add(search);
   modal.search = search;
   const heading = app.label(modal.dialog, '');
