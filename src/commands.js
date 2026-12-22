@@ -1,4 +1,5 @@
 import { showLogDetails } from './log-details.js';
+import { showLogPods } from './log-pods.js';
 
 function matchesShortcut(binding, key, name) {
   if (binding === 'Enter') return key.name === 'return';
@@ -80,6 +81,7 @@ export class AppCommands {
           get message() { return app.logViewport.separators ? 'action.separatorsOn' : 'action.separatorsOff'; },
           active: () => app.logViewport.separators, run: () => app.logViewport.toggleSeparators() },
         { shortcut: 'p', message: 'action.sources', run: () => app.chooseLogSources() },
+        { shortcut: 'h', message: 'logs.previous', run: () => showLogPods(app, { mode: 'previous' }) },
         { shortcut: 'r', message: 'action.reloadHistory', run: () => app.logStreams.reloadLogs(), defer: true },
         { shortcut: 'e', message: 'action.export', run: () => app.exportLogs() },
         { shortcut: 'Esc', aliases: ['q'], message: 'action.back', run: () => app.closeLogs(), defer: true },

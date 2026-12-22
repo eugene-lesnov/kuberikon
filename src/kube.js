@@ -173,9 +173,9 @@ export class KubeBackend {
     return prepared?.privileged ? this.privileged.forward(spec, start, callbacks) : start(spec.localPort, spec.address, callbacks);
   }
 
-  logs(profile, pod, container, callbacks, { follow = true, tail = initialLogLines, sinceTime } = {}) {
+  logs(profile, pod, container, callbacks, { follow = true, previous = false, tail = initialLogLines, sinceTime } = {}) {
     return this.pool.start(['logs', ...this.args(profile), `--namespace=${pod.namespace}`, pod.name,
-      `--container=${container}`, ...(follow ? ['--follow=true'] : []), `--tail=${tail}`, '--timestamps=true',
+      `--container=${container}`, ...(previous ? ['--previous=true'] : follow ? ['--follow=true'] : []), `--tail=${tail}`, '--timestamps=true',
       ...(sinceTime ? [`--since-time=${sinceTime}`] : [])], callbacks);
   }
 

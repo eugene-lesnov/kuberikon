@@ -790,14 +790,19 @@ export class KuberikonApp extends ManagementDialogs {
     this.logStreams.logClosures.delete(closing);
   }
 
+  get activeLogViewport() {
+    return this.modal ? this.modal.logViewport : this.logs && this.logViewport;
+  }
+
   async copySelection() {
-    const own = this.logs && !this.modal && this.logViewport.hasSelection();
-    const text = own ? this.logViewport.getSelectedText() : this.renderer.getSelection()?.getSelectedText();
+    const viewport = this.activeLogViewport;
+    const own = viewport?.hasSelection();
+    const text = own ? viewport.getSelectedText() : this.renderer.getSelection()?.getSelectedText();
     if (!text) { this.setStatus(t('status.selectText')); return; }
     const result = await this.clipboard.writeText(text, { destination: 'best-available' });
     if (this.closing) return;
     this.setStatus(t(result.host.status === 'written' ? 'status.copied' : result.terminal.status === 'attempted' ? 'status.copyAttempted' : 'status.copyUnsupported'));
-    if (own) this.logViewport.clearSelection();
+    if (own && !viewport.isDestroyed) viewport.clearSelection();
     else this.renderer.clearSelection();
   }
 
@@ -814,13 +819,13 @@ export class KuberikonApp extends ManagementDialogs {
     }
     if (key.ctrl && shortcut === 'c') {
       consume();
-      if (this.renderer.hasSelection || this.logs && !this.modal && this.logViewport.hasSelection()) void this.perform(() => this.copySelection());
+      if (this.renderer.hasSelection || this.activeLogViewport?.hasSelection()) void this.perform(() => this.copySelection());
       else if (this.modal) { if (this.modal.busy) this.actionRequest?.abort(); else this.cancelModal(); }
       else if (this.logs) void this.perform(() => this.closeLogs());
       else this.requestQuit();
       return;
     }
-    if (key.ctrl && key.name === 'insert' && this.logs && !this.modal && this.logViewport.hasSelection()) { consume(); void this.perform(() => this.copySelection()); return; }
+    if (key.ctrl && key.name === 'insert' && this.activeLogViewport?.hasSelection()) { consume(); void this.perform(() => this.copySelection()); return; }
     if (key.ctrl && shortcut === 'y') { consume(); void this.perform(() => this.copySelection()); return; }
     if (this.small) { if (shortcut === 'q') { consume(); void this.shutdown(); } return; }
     if (key.name === 'escape' && this.modal?.closeOnEscape) {

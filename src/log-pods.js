@@ -1,6 +1,7 @@
 import { commandKey } from './controls.js';
 import { t } from './i18n/index.js';
 import { maxLogSources } from './log-streams.js';
+import { showPreviousLogs } from './log-previous.js';
 import { cell, oneLine, podAge } from './text.js';
 
 function streamStatus(source) {
@@ -19,15 +20,17 @@ function podName(name, width) {
 
 export function showLogPods(app, { mode, pods = [], target = app.logs?.target, marked, onChoose }) {
   const logs = app.logs;
+  const previousRun = mode === 'previous';
+  if (previousRun && logs.sources.length === 1) return showPreviousLogs(app, logs.sources[0]);
   const manage = mode === 'manage';
   const add = mode === 'add';
   const multiple = manage || add || mode === 'open';
-  const showStreams = manage || mode === 'remove';
+  const showStreams = manage || previousRun || mode === 'remove';
   const service = target?.kind === 'service';
   const namespace = target?.namespace ?? logs.sources[0].pod.namespace;
-  const title = { open: 'logs.choosePod', manage: 'logs.sourcesTitle', add: 'logs.addPod', remove: 'logs.removePod', replace: 'logs.replacePod' };
+  const title = { open: 'logs.choosePod', manage: 'logs.sourcesTitle', previous: 'logs.previous', add: 'logs.addPod', remove: 'logs.removePod', replace: 'logs.replacePod' };
   const modal = app.showModal(t(title[mode]), { width: 112, height: 30 });
-  let scope = service ? 'service' : add ? 'namespace' : 'active';
+  let scope = previousRun ? 'active' : service ? 'service' : add ? 'namespace' : 'active';
   let request;
   let loadError = '';
   let serviceNames = new Set();
@@ -57,6 +60,7 @@ export function showLogPods(app, { mode, pods = [], target = app.logs?.target, m
   const submit = (useMarks = edited || marks.size > 0) => {
     const selected = useMarks ? [...marks.values()] : current() ? [current()] : [];
     if (app.modal !== modal || !selected.length || selected.length > limit()) return;
+    if (previousRun) return showPreviousLogs(app, source());
     app.closeModal();
     return onChoose(selected, serviceNames);
   };
@@ -89,6 +93,7 @@ export function showLogPods(app, { mode, pods = [], target = app.logs?.target, m
   const all = multiple && action('a', 'logs.selectAll', () => toggle(matches, allMarked()), () => !request && matches.length > 0);
   if (manage) {
     action('c', 'logs.container', () => app.chooseLogContainer(source()), () => Boolean(source()));
+    action('h', 'logs.previous', () => showPreviousLogs(app, source()), () => Boolean(source()));
     action('r', 'logs.reconnect', async () => {
       const reconnect = app.logStreams.reconnectLogSource(logs, source());
       modal.refresh();
@@ -126,7 +131,7 @@ export function showLogPods(app, { mode, pods = [], target = app.logs?.target, m
   }
 
   function render() {
-    const previous = current()?.name ?? marks.keys().next().value;
+    const previous = current()?.name ?? marks.keys().next().value ?? (previousRun ? app.logViewport.detailRecord?.source.pod.name : undefined);
     const terms = search.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
     const rows = showStreams ? [...active.values()].map(item => item.pod) : [];
     for (const pod of pods) if (mode === 'replace' || !active.has(pod.name)) rows.push(pod);

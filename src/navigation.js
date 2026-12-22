@@ -138,8 +138,12 @@ export class KeyboardNavigation {
     if (search && (key.ctrl && commandKey(key) === 'f' || !modified && !(focused instanceof InputRenderable) && key.sequence === '/')) {
       consume(); this.focus(search); return true;
     }
-    if (app.logs && !app.modal && focused === app.filter && key.ctrl && ['up', 'down'].includes(key.name)) {
-      consume(); app.findLogMatch(key.name === 'up' ? -1 : 1); return true;
+    if (app.activeLogViewport && focused === search && key.ctrl && ['up', 'down'].includes(key.name)) {
+      consume();
+      const direction = key.name === 'up' ? -1 : 1;
+      if (app.modal) app.activeLogViewport.findMatch(direction);
+      else app.findLogMatch(direction);
+      return true;
     }
     if (['tab', 'escape'].includes(key.name)) return false;
     const name = focused instanceof InputRenderable ? key.name : ({ j: 'down', k: 'up' })[commandKey(key)] ?? key.name;
@@ -165,10 +169,10 @@ export class KeyboardNavigation {
     consume();
     if (key.shift) return true;
     const direction = ['up', 'left', 'pageup', 'home'].includes(name) ? -1 : 1;
-    if (focused === app.logViewport && !app.modal) {
+    if (focused && focused === app.activeLogViewport) {
       if (['up', 'down'].includes(name)) {
         const index = focused.entries.findIndex(entry => entry.record === focused.detailRecord);
-        if (direction < 0 && (!focused.entries.length || index === 0) && app.logStreams.hasOlderLogs() && !app.logs.historyError) focused.goStart();
+        if (!app.modal && direction < 0 && (!focused.entries.length || index === 0) && app.logStreams.hasOlderLogs() && !app.logs.historyError) focused.goStart();
         else if (!focused.entries.length || index >= 0 && (index + direction < 0 || index + direction >= focused.entries.length)) this.moveFocus(name);
         else focused.selectRecord(direction);
       } else if (name.startsWith('page')) focused.moveBy(direction * Math.max(1, focused.contentHeight - 1));

@@ -188,7 +188,7 @@ export class LogStreams {
           if (timestamp && Number.isFinite(Date.parse(timestamp))) lastTimestamp = timestamp;
         }
       },
-    }, { follow: false, tail });
+    }, { follow: false, tail, previous: source.previous });
     let failure;
     const abort = () => { failure = new DOMException(t('error.requestCancelled'), 'AbortError'); void handle.stop(); };
     signal.addEventListener('abort', abort, { once: true });

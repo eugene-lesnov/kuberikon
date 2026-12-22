@@ -14,6 +14,7 @@ const options = {
   get: { ...flags, '--raw': value => value === '/version', '--output': value => ['json', 'wide'].includes(value), '--all-namespaces': value => value === 'true', '--selector': text,
     '--server-print': value => value === 'true', '--chunk-size': value => value === '500' },
   logs: { ...flags, '--container': validResourceName, '--follow': value => value === 'true', '--timestamps': value => value === 'true',
+    '--previous': value => value === 'true',
     '--since-time': value => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value)),
     '--tail': value => /^(-1|\d+)$/.test(value) && Number.isSafeInteger(Number(value)) },
   'port-forward': { ...flags, '--address': value => value === 'localhost' || Boolean(isIP(value)), '--pod-running-timeout': value => /^\d+s$/.test(value) },
@@ -48,6 +49,7 @@ export function assertReadOnly(args) {
     if (resource !== 'namespaces' && !values.has('--namespace') && !values.has('--all-namespaces')) invalid();
   } else if (verb === 'logs') {
     if (positional.length !== 1 || !validResourceName(positional[0]) || !values.has('--namespace') || !values.has('--container')) invalid();
+    if (values.has('--previous') && (values.has('--follow') || values.has('--since-time'))) invalid();
   } else {
     if (positional.length !== 2 || !values.has('--namespace') || !values.has('--address')) invalid();
     const [kind, name, extra] = positional[0].split('/');
