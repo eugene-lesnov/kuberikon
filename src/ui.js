@@ -771,6 +771,7 @@ export class KuberikonApp extends ManagementDialogs {
     if (invalidate) this.logGeneration++;
     const logs = this.logs;
     if (!logs) return;
+    if (this.modal?.logViewport) this.closeModal();
     if (!this.closing && logs.target?.kind === 'service') {
       this.lastLogPods = { key: this.cluster.backend(logs.profile).resourceKey(logs.profile, logs.target),
         names: new Set(logs.sources.map(source => source.pod.name)) };

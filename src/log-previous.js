@@ -9,7 +9,7 @@ export function showPreviousLogs(app, source) {
   if (!logs?.sources.includes(source)) return;
   const previous = { pod: source.pod, container: source.container, label: source.label, previous: true };
   const modal = app.showModal(t('logs.previous'), { width: 112, height: 32 });
-  const controller = app.logStreams.beginLogAction(logs);
+  const controller = new AbortController();
   modal.onClose = () => controller.abort();
   modal.closeOnEscape = true;
   app.label(modal.dialog, previous.label);

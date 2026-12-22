@@ -49,7 +49,7 @@ export class KeyboardNavigation {
       focused instanceof MouseSelectRenderable ? 'navigation.list' : this.scrollable(focused) ? 'navigation.content' : 'navigation.move';
     if (app.modal?.contentControl && focused === app.modal.contentControl) key = 'navigation.recordContent';
     else if (!app.modal && !app.logs && focused === app.table) key = 'navigation.table';
-    else if (app.modal?.closeOnEscape && focused === app.modal.search) key = 'navigation.recordSearch';
+    else if (app.modal?.contentControl && focused === app.modal.search) key = 'navigation.recordSearch';
     else if (app.logs && !app.modal && focused === app.filter) key = 'navigation.logSearch';
     else if (!app.modal && focused === app.filter) key = 'navigation.search';
     else if (app.logs && !app.modal && focused === app.logFilterButton) key = 'navigation.logFilter';

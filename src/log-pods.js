@@ -30,6 +30,7 @@ export function showLogPods(app, { mode, pods = [], target = app.logs?.target, m
   const namespace = target?.namespace ?? logs.sources[0].pod.namespace;
   const title = { open: 'logs.choosePod', manage: 'logs.sourcesTitle', previous: 'logs.previous', add: 'logs.addPod', remove: 'logs.removePod', replace: 'logs.replacePod' };
   const modal = app.showModal(t(title[mode]), { width: 112, height: 30 });
+  modal.closeOnEscape = previousRun;
   let scope = previousRun ? 'active' : service ? 'service' : add ? 'namespace' : 'active';
   let request;
   let loadError = '';
