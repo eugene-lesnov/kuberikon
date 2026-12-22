@@ -122,8 +122,6 @@ export class LogViewport extends BoxRenderable {
     this.currentMatch = null;
     this.query = '';
     this.filterOnly = false;
-    this.wrap = true;
-    this.separators = false;
     this.following = true;
     this.scrollTop = 0;
     this.total = 0;
